@@ -83,15 +83,15 @@ class MaskingForegroundService : Service() {
         }
 
         fun startMasking() {
-            startOutputSession(targetMode = EngineMode.MASKING, fromStartCommand = false)
+            startOutputSession(targetMode = EngineMode.MASKING, startId = null)
         }
 
         fun startHumCanceller() {
-            startOutputSession(targetMode = EngineMode.HUM_CANCELLER, fromStartCommand = false)
+            startOutputSession(targetMode = EngineMode.HUM_CANCELLER, startId = null)
         }
 
         fun stopActiveSession() {
-            stopSession(viaInterruption = false, forceStopSelf = false)
+            stopSession(viaInterruption = false, startId = null)
         }
 
         fun updateMaskerParams(params: MaskerParams) {
@@ -180,27 +180,27 @@ class MaskingForegroundService : Service() {
         when (action) {
             ServiceActions.ACTION_START_MASKING -> {
                 if (promoteOnly) {
-                    handlePromoteOnlyStart()
+                    handlePromoteOnlyStart(startId)
                 } else {
-                    startOutputSession(targetMode = EngineMode.MASKING, fromStartCommand = true)
+                    startOutputSession(targetMode = EngineMode.MASKING, startId = startId)
                 }
             }
             ServiceActions.ACTION_START_HUM -> {
                 if (promoteOnly) {
-                    handlePromoteOnlyStart()
+                    handlePromoteOnlyStart(startId)
                 } else {
-                    startOutputSession(targetMode = EngineMode.HUM_CANCELLER, fromStartCommand = true)
+                    startOutputSession(targetMode = EngineMode.HUM_CANCELLER, startId = startId)
                 }
             }
             ServiceActions.ACTION_STOP,
             ServiceActions.ACTION_NOTIFICATION_STOP -> {
-                stopSession(viaInterruption = false, forceStopSelf = false)
+                stopSession(viaInterruption = false, startId = startId)
             }
             else -> {
                 if (!isForeground &&
                     !ServiceNotificationCopy.isActiveOutputMode(audioEngine.state.value.mode)
                 ) {
-                    stopSelfIfUnbound()
+                    stopSelfForCommandOrUnbound(startId)
                 }
             }
         }
@@ -218,37 +218,35 @@ class MaskingForegroundService : Service() {
         super.onDestroy()
     }
 
-    private fun handlePromoteOnlyStart() {
+    private fun handlePromoteOnlyStart(startId: Int) {
         val snapshot = audioEngine.state.value
         if (!hasRecordAudioPermission()) {
             audioEngine.stopAll()
-            satisfyForegroundWindowAndStop()
+            satisfyForegroundWindowAndStop(startId)
             return
         }
         if (isCallAudioMode(audioManager.mode)) {
             audioEngine.onBecomingNoisyOrCall()
-            satisfyForegroundWindowAndStop()
+            satisfyForegroundWindowAndStop(startId)
             return
         }
         if (!ServiceNotificationCopy.isActiveOutputMode(snapshot.mode)) {
-            satisfyForegroundWindowAndStop()
+            satisfyForegroundWindowAndStop(startId)
             return
         }
         if (!enterForeground(snapshot)) {
             audioEngine.stopAll()
-            stopCallMonitoring()
-            stopForegroundCompat()
-            stopSelf()
+            satisfyForegroundWindowAndStop(startId)
             return
         }
         startCallMonitoring()
     }
 
-    private fun startOutputSession(targetMode: EngineMode, fromStartCommand: Boolean) {
+    private fun startOutputSession(targetMode: EngineMode, startId: Int?) {
         if (!hasRecordAudioPermission()) {
             audioEngine.stopAll()
-            if (fromStartCommand) {
-                satisfyForegroundWindowAndStop()
+            if (startId != null) {
+                satisfyForegroundWindowAndStop(startId)
             } else {
                 stopCallMonitoring()
                 stopForegroundCompat()
@@ -258,8 +256,8 @@ class MaskingForegroundService : Service() {
         }
         if (isCallAudioMode(audioManager.mode)) {
             audioEngine.onBecomingNoisyOrCall()
-            if (fromStartCommand) {
-                satisfyForegroundWindowAndStop()
+            if (startId != null) {
+                satisfyForegroundWindowAndStop(startId)
             } else {
                 stopCallMonitoring()
                 stopForegroundCompat()
@@ -272,7 +270,7 @@ class MaskingForegroundService : Service() {
             EngineMode.MASKING -> audioEngine.startMasking()
             EngineMode.HUM_CANCELLER -> audioEngine.startHumCanceller()
             EngineMode.PREVIEW_ONLY, EngineMode.STOPPED -> {
-                stopSession(viaInterruption = false, forceStopSelf = fromStartCommand)
+                stopSession(viaInterruption = false, startId = startId)
                 return
             }
         }
@@ -280,8 +278,8 @@ class MaskingForegroundService : Service() {
         val snapshot = audioEngine.state.value
         if (!ServiceNotificationCopy.isActiveOutputMode(snapshot.mode)) {
             // Preserve startBlockedReason set by AudioEngine (e.g., OutputRoute.NONE).
-            if (fromStartCommand) {
-                satisfyForegroundWindowAndStop()
+            if (startId != null) {
+                satisfyForegroundWindowAndStop(startId)
             } else {
                 stopCallMonitoring()
                 stopForegroundCompat()
@@ -292,15 +290,19 @@ class MaskingForegroundService : Service() {
 
         if (!enterForeground(snapshot)) {
             audioEngine.stopAll()
-            stopCallMonitoring()
-            stopForegroundCompat()
-            stopSelf()
+            if (startId != null) {
+                satisfyForegroundWindowAndStop(startId)
+            } else {
+                stopCallMonitoring()
+                stopForegroundCompat()
+                stopSelfIfUnbound()
+            }
             return
         }
 
         startCallMonitoring()
 
-        if (!fromStartCommand) {
+        if (startId == null) {
             val promoteIntent = Intent(this, MaskingForegroundService::class.java).apply {
                 action = ServiceNotificationCopy.actionForMode(snapshot.mode)
                 putExtra(EXTRA_PROMOTE_ONLY, true)
@@ -336,10 +338,10 @@ class MaskingForegroundService : Service() {
         if (!isForeground && !ServiceNotificationCopy.isActiveOutputMode(audioEngine.state.value.mode)) {
             return
         }
-        stopSession(viaInterruption = true, forceStopSelf = false)
+        stopSession(viaInterruption = true, startId = null)
     }
 
-    private fun stopSession(viaInterruption: Boolean, forceStopSelf: Boolean) {
+    private fun stopSession(viaInterruption: Boolean, startId: Int?) {
         if (viaInterruption) {
             audioEngine.onBecomingNoisyOrCall()
         } else {
@@ -347,11 +349,7 @@ class MaskingForegroundService : Service() {
         }
         stopCallMonitoring()
         stopForegroundCompat()
-        if (forceStopSelf) {
-            stopSelf()
-        } else {
-            stopSelfIfUnbound()
-        }
+        stopSelfForCommandOrUnbound(startId)
     }
 
     private fun enterForeground(snapshot: AudioStatusSnapshot): Boolean {
@@ -377,7 +375,7 @@ class MaskingForegroundService : Service() {
         }
     }
 
-    private fun satisfyForegroundWindowAndStop() {
+    private fun satisfyForegroundWindowAndStop(startId: Int) {
         ensureNotificationChannel()
         val notification = buildNotification(EngineMode.STOPPED, micStaticFallback = false)
         // Always satisfy Android 14/15 startForegroundService contract without MICROPHONE permission.
@@ -398,7 +396,7 @@ class MaskingForegroundService : Service() {
         isForeground = false
         lastNotifiedMode = null
         lastNotifiedFallback = null
-        stopSelf()
+        stopSelf(startId)
     }
 
     private fun updateNotificationIfNeeded(snapshot: AudioStatusSnapshot) {
@@ -419,6 +417,14 @@ class MaskingForegroundService : Service() {
         isForeground = false
         lastNotifiedMode = null
         lastNotifiedFallback = null
+    }
+
+    private fun stopSelfForCommandOrUnbound(startId: Int?) {
+        if (startId != null) {
+            stopSelf(startId)
+        } else {
+            stopSelfIfUnbound()
+        }
     }
 
     private fun stopSelfIfUnbound() {
