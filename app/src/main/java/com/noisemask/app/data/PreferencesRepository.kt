@@ -2,6 +2,7 @@ package com.noisemask.app.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -18,7 +19,8 @@ import kotlinx.coroutines.flow.map
 import java.io.IOException
 
 private val Context.quietMaskDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "quietmask_settings"
+    name = "quietmask_settings",
+    corruptionHandler = PreferencesRepository.createCorruptionHandler()
 )
 
 data class UserSettings(
@@ -114,6 +116,10 @@ class PreferencesRepository(private val dataStore: DataStore<Preferences>) {
 
         fun create(context: Context): PreferencesRepository {
             return PreferencesRepository(context.applicationContext.quietMaskDataStore)
+        }
+
+        internal fun createCorruptionHandler(): ReplaceFileCorruptionHandler<Preferences> {
+            return ReplaceFileCorruptionHandler { emptyPreferences() }
         }
 
         private fun parseTexture(raw: String?): MaskTexture {

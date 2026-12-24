@@ -91,7 +91,7 @@ class MaskingForegroundService : Service() {
         }
 
         fun stopActiveSession() {
-            stopSession(viaInterruption = false, startId = null)
+            stopSession(fullStop = false, startId = null)
         }
 
         fun updateMaskerParams(params: MaskerParams) {
@@ -202,7 +202,7 @@ class MaskingForegroundService : Service() {
             }
             ServiceActions.ACTION_STOP,
             ServiceActions.ACTION_NOTIFICATION_STOP -> {
-                stopSession(viaInterruption = false, startId = startId)
+                stopSession(fullStop = true, startId = startId)
             }
             else -> {
                 if (!isForeground &&
@@ -229,7 +229,7 @@ class MaskingForegroundService : Service() {
     private fun handlePromoteOnlyStart(startId: Int) {
         val snapshot = audioEngine.state.value
         if (!hasRecordAudioPermission()) {
-            audioEngine.stopAll()
+            audioEngine.onBecomingNoisyOrCall()
             satisfyForegroundWindowAndStop(startId)
             return
         }
@@ -252,7 +252,7 @@ class MaskingForegroundService : Service() {
 
     private fun startOutputSession(targetMode: EngineMode, startId: Int?) {
         if (!hasRecordAudioPermission()) {
-            audioEngine.stopAll()
+            audioEngine.onBecomingNoisyOrCall()
             if (startId != null) {
                 satisfyForegroundWindowAndStop(startId)
             } else {
@@ -278,7 +278,7 @@ class MaskingForegroundService : Service() {
             EngineMode.MASKING -> audioEngine.startMasking()
             EngineMode.HUM_CANCELLER -> audioEngine.startHumCanceller()
             EngineMode.PREVIEW_ONLY, EngineMode.STOPPED -> {
-                stopSession(viaInterruption = false, startId = startId)
+                stopSession(fullStop = false, startId = startId)
                 return
             }
         }
@@ -346,11 +346,11 @@ class MaskingForegroundService : Service() {
         if (!isForeground && !ServiceNotificationCopy.isActiveOutputMode(audioEngine.state.value.mode)) {
             return
         }
-        stopSession(viaInterruption = true, startId = null)
+        stopSession(fullStop = true, startId = null)
     }
 
-    private fun stopSession(viaInterruption: Boolean, startId: Int?) {
-        if (viaInterruption) {
+    private fun stopSession(fullStop: Boolean, startId: Int?) {
+        if (fullStop) {
             audioEngine.onBecomingNoisyOrCall()
         } else {
             audioEngine.stopAll()

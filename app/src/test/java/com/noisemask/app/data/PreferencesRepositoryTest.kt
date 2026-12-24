@@ -200,6 +200,23 @@ class PreferencesRepositoryTest {
         }
     }
 
+    @Test
+    fun corruptionHandlerRecoversCorruptProtoFileToDefaults() = runTest {
+        val storeFile = tempFolder.newFile("corrupt_proto.preferences_pb")
+        storeFile.writeBytes(byteArrayOf(0x00, 0x01, 0x7F, 0xFF.toByte(), 0x42, 0x13))
+
+        withDataStore(storeFile) { dataStore ->
+            val repo = PreferencesRepository(dataStore)
+            val recovered = repo.settingsFlow.first()
+
+            assertEquals(UserSettings(), recovered)
+
+            repo.updateMaskerParams { it.copy(texture = MaskTexture.PINK) }
+            val updated = repo.settingsFlow.first()
+            assertEquals(MaskTexture.PINK, updated.masker.texture)
+        }
+    }
+
     private suspend fun <T> withDataStore(
         file: File,
         block: suspend (DataStore<Preferences>) -> T
@@ -208,6 +225,7 @@ class PreferencesRepositoryTest {
         val scope = CoroutineScope(Dispatchers.IO + job)
         return try {
             val dataStore = PreferenceDataStoreFactory.create(
+                corruptionHandler = PreferencesRepository.createCorruptionHandler(),
                 scope = scope,
                 produceFile = { file }
             )

@@ -155,4 +155,107 @@ class AudioRoutingPolicyTest {
         assertEquals(first.hashCode(), second.hashCode())
         assertNotEquals(first, third)
     }
+
+    @Test
+    fun resolveModeAfterStopReturnsPreviewOnlyForInAppStopWhenUiVisible() {
+        assertEquals(
+            EngineMode.PREVIEW_ONLY,
+            AudioRoutingPolicy.resolveModeAfterStop(
+                uiVisible = true,
+                micStaticFallbackActive = false,
+                isFullStop = false
+            )
+        )
+        assertEquals(
+            EngineMode.STOPPED,
+            AudioRoutingPolicy.resolveModeAfterStop(
+                uiVisible = false,
+                micStaticFallbackActive = false,
+                isFullStop = false
+            )
+        )
+        assertEquals(
+            EngineMode.STOPPED,
+            AudioRoutingPolicy.resolveModeAfterStop(
+                uiVisible = true,
+                micStaticFallbackActive = true,
+                isFullStop = false
+            )
+        )
+        assertEquals(
+            EngineMode.STOPPED,
+            AudioRoutingPolicy.resolveModeAfterStop(
+                uiVisible = true,
+                micStaticFallbackActive = false,
+                isFullStop = true
+            )
+        )
+        assertEquals(
+            EngineMode.STOPPED,
+            AudioRoutingPolicy.resolveModeAfterStop(
+                uiVisible = false,
+                micStaticFallbackActive = true,
+                isFullStop = true
+            )
+        )
+    }
+
+    @Test
+    fun isMicScanningActiveRequiresPermissionNoFallbackRunningModeAndInputRoute() {
+        assertTrue(
+            AudioRoutingPolicy.isMicScanningActive(
+                hasMicPermission = true,
+                snapshot = AudioStatusSnapshot(
+                    mode = EngineMode.PREVIEW_ONLY,
+                    inputRoute = InputRoute.BUILTIN_MIC
+                )
+            )
+        )
+        assertTrue(
+            AudioRoutingPolicy.isMicScanningActive(
+                hasMicPermission = true,
+                snapshot = AudioStatusSnapshot(
+                    mode = EngineMode.MASKING,
+                    inputRoute = InputRoute.OTHER
+                )
+            )
+        )
+        assertFalse(
+            AudioRoutingPolicy.isMicScanningActive(
+                hasMicPermission = true,
+                snapshot = AudioStatusSnapshot(
+                    mode = EngineMode.STOPPED,
+                    inputRoute = InputRoute.BUILTIN_MIC
+                )
+            )
+        )
+        assertFalse(
+            AudioRoutingPolicy.isMicScanningActive(
+                hasMicPermission = true,
+                snapshot = AudioStatusSnapshot(
+                    mode = EngineMode.PREVIEW_ONLY,
+                    inputRoute = InputRoute.NONE
+                )
+            )
+        )
+        assertFalse(
+            AudioRoutingPolicy.isMicScanningActive(
+                hasMicPermission = true,
+                snapshot = AudioStatusSnapshot(
+                    mode = EngineMode.PREVIEW_ONLY,
+                    inputRoute = InputRoute.BUILTIN_MIC,
+                    micStaticFallbackActive = true
+                )
+            )
+        )
+        assertFalse(
+            AudioRoutingPolicy.isMicScanningActive(
+                hasMicPermission = false,
+                snapshot = AudioStatusSnapshot(
+                    mode = EngineMode.PREVIEW_ONLY,
+                    inputRoute = InputRoute.BUILTIN_MIC
+                )
+            )
+        )
+    }
 }

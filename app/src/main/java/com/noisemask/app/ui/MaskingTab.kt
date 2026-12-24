@@ -126,7 +126,7 @@ fun MaskingTab(
                             text = when {
                                 isMaskingActive -> "Pure isolation mode · No audio focus requested"
                                 audio.mode == EngineMode.HUM_CANCELLER -> "Starting Masking stops Hum Canceller"
-                                else -> "Mixes cleanly with music, podcasts, and calls"
+                                else -> "Mixes cleanly with music, videos, and podcasts"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = QuietMaskColors.TextSecondary

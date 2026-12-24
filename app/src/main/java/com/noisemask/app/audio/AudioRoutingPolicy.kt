@@ -79,4 +79,26 @@ object AudioRoutingPolicy {
     }
 
     fun resolvePostTabSwitchMode(currentMode: EngineMode): EngineMode = currentMode
+
+    fun resolveModeAfterStop(
+        uiVisible: Boolean,
+        micStaticFallbackActive: Boolean,
+        isFullStop: Boolean
+    ): EngineMode {
+        return if (!isFullStop && uiVisible && !micStaticFallbackActive) {
+            EngineMode.PREVIEW_ONLY
+        } else {
+            EngineMode.STOPPED
+        }
+    }
+
+    fun isMicScanningActive(
+        hasMicPermission: Boolean,
+        snapshot: AudioStatusSnapshot
+    ): Boolean {
+        return hasMicPermission &&
+            !snapshot.micStaticFallbackActive &&
+            snapshot.mode != EngineMode.STOPPED &&
+            snapshot.inputRoute != InputRoute.NONE
+    }
 }

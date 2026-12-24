@@ -340,6 +340,39 @@ class MaskingViewModelTest {
         }
     }
 
+    @Test
+    fun phaseSliderMaxDoesNotWrapToZeroAndNudgesWrapAcrossBoundary() = runTest(testDispatcher) {
+        withRepository("phase_slider_max.preferences_pb") { repo ->
+            val controller = FakeMaskingController(
+                AudioStatusSnapshot(mode = EngineMode.HUM_CANCELLER, outputRoute = OutputRoute.WIRED)
+            )
+            withViewModel(repo, controller) { viewModel ->
+                advanceUntilIdle()
+                assertEquals(359.0f, MaskingViewModel.MAX_PHASE_SLIDER_DEGREES, 1e-5f)
+
+                viewModel.updateHumParams(persist = false) {
+                    it.copy(phaseDegrees = MaskingViewModel.MAX_PHASE_SLIDER_DEGREES)
+                }
+                advanceUntilIdle()
+                assertEquals(359.0f, viewModel.uiState.value.settings.hum.phaseDegrees, 1e-5f)
+                assertEquals(359.0f, controller.lastHumParams?.phaseDegrees)
+
+                viewModel.commitHumParams()
+                advanceUntilIdle()
+                val persistedMax = awaitSettings(repo) { it.hum.phaseDegrees == 359.0f }
+                assertEquals(359.0f, persistedMax.hum.phaseDegrees, 1e-5f)
+
+                viewModel.nudgePhase(5f)
+                advanceUntilIdle()
+                assertEquals(4.0f, viewModel.uiState.value.settings.hum.phaseDegrees, 1e-5f)
+
+                viewModel.nudgePhase(-5f)
+                advanceUntilIdle()
+                assertEquals(359.0f, viewModel.uiState.value.settings.hum.phaseDegrees, 1e-5f)
+            }
+        }
+    }
+
     private suspend fun withViewModel(
         repo: PreferencesRepository,
         controller: MaskingController,

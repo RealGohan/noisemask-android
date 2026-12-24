@@ -257,6 +257,7 @@ class MaskingViewModel(
         const val MIN_SAFETY_CEILING = 0.05f
         const val MIN_HUM_FREQ_HZ = 40.0f
         const val MAX_HUM_FREQ_HZ = 220.0f
+        const val MAX_PHASE_SLIDER_DEGREES = 359.0f
         private const val FULL_CIRCLE_DEGREES = 360.0f
 
         private val DEFAULT_MASKER = MaskerParams()

@@ -120,7 +120,7 @@ class AudioEngine(private val context: Context) {
     }
 
     fun stopAll() {
-        stopActiveSessions(clearBlockedReason = true)
+        stopActiveSessions(clearBlockedReason = true, fullStop = false)
     }
 
     fun updateMaskerParams(params: MaskerParams) {
@@ -138,7 +138,7 @@ class AudioEngine(private val context: Context) {
     }
 
     fun onBecomingNoisyOrCall() {
-        stopActiveSessions(clearBlockedReason = true)
+        stopActiveSessions(clearBlockedReason = true, fullStop = true)
     }
 
     fun release() {
@@ -209,15 +209,44 @@ class AudioEngine(private val context: Context) {
         transitions.execute(joinStops = false)
     }
 
-    private fun stopActiveSessions(clearBlockedReason: Boolean) {
+    private fun stopActiveSessions(clearBlockedReason: Boolean, fullStop: Boolean) {
         val transitions: PendingTransitions
         synchronized(stateLock) {
             if (released) return
             outputRoute = queryOutputRoute()
-            transitions = resetToStoppedLocked(clearBlockedReason)
+            val targetMode = AudioRoutingPolicy.resolveModeAfterStop(
+                uiVisible = uiVisible,
+                micStaticFallbackActive = micStaticFallbackActive,
+                isFullStop = fullStop
+            )
+            transitions = if (targetMode == EngineMode.PREVIEW_ONLY) {
+                returnToPreviewLocked(clearBlockedReason)
+            } else {
+                resetToStoppedLocked(clearBlockedReason)
+            }
             _state.value = buildSnapshotLocked()
         }
         transitions.execute(joinStops = true)
+    }
+
+    private fun returnToPreviewLocked(clearBlockedReason: Boolean): PendingTransitions {
+        mode = EngineMode.PREVIEW_ONLY
+        pendingMaskerReset.set(false)
+        if (clearBlockedReason) {
+            startBlockedReason = null
+        }
+        maskerOutputBands = ZERO_OUTPUT_BANDS
+        val playbackToStop = playbackSession
+        playbackSession = null
+        val captureToStart = if (captureSession == null && hasRecordAudioPermission()) {
+            createCaptureIfAllowedLocked()
+        } else {
+            null
+        }
+        return PendingTransitions(
+            playbackToStop = playbackToStop,
+            captureToStart = captureToStart
+        )
     }
 
     private fun resetToStoppedLocked(clearBlockedReason: Boolean): PendingTransitions {
@@ -424,7 +453,8 @@ class AudioEngine(private val context: Context) {
                 PendingTransitions()
             }
         }
-        transitions.execute(joinStops = false)
+        // Join oldCapture before starting newCapture so devices disallowing overlapping AudioRecord handles succeed.
+        transitions.execute(joinStops = true)
     }
 
     private fun rebuildDspLocked(sampleRate: Int) {

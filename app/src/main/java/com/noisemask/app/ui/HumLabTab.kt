@@ -1,7 +1,6 @@
 package com.noisemask.app.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.noisemask.app.audio.AudioRoutingPolicy
 import com.noisemask.app.audio.EngineMode
@@ -67,6 +68,8 @@ fun HumLabTab(
         null
     }
     val drone = audio.detectedDrone
+    val validDrone = drone?.takeIf { it.frequencyHz.isFinite() && it.magnitudeDb.isFinite() }
+    val micScanning = AudioRoutingPolicy.isMicScanningActive(uiState.hasMicPermission, audio)
 
     Column(
         modifier = modifier
@@ -124,24 +127,27 @@ fun HumLabTab(
                         color = QuietMaskColors.TextPrimary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
-                    if (drone != null) {
-                        val steadiness = if (drone.isSteady) "Steady" else "Drifting"
+                    if (validDrone != null) {
+                        val steadiness = if (validDrone.isSteady) "Steady" else "Drifting"
                         Text(
-                            text = String.format(Locale.US, "%.1f Hz · %s", drone.frequencyHz, steadiness),
+                            text = String.format(Locale.US, "%.1f Hz · %s", validDrone.frequencyHz, steadiness),
                             style = MaterialTheme.typography.titleSmall,
-                            color = if (drone.isSteady) QuietMaskColors.TealPrimary else QuietMaskColors.AmberWarning
+                            color = if (validDrone.isSteady) QuietMaskColors.TealPrimary else QuietMaskColors.AmberWarning
                         )
                         Text(
-                            text = String.format(Locale.US, "Peak %.0f dBFS", drone.magnitudeDb),
+                            text = String.format(Locale.US, "Peak %.0f dBFS", validDrone.magnitudeDb),
                             style = MaterialTheme.typography.bodySmall,
                             color = QuietMaskColors.TextSecondary
                         )
                     } else {
                         Text(
-                            text = if (uiState.hasMicPermission && !audio.micStaticFallbackActive) {
-                                "Listening for steady 40–220 Hz hum..."
-                            } else {
-                                "Mic unavailable — enter target frequency manually"
+                            text = when {
+                                micScanning -> "Listening for steady 40–220 Hz hum..."
+                                uiState.hasMicPermission &&
+                                    !audio.micStaticFallbackActive &&
+                                    audio.mode == EngineMode.STOPPED ->
+                                    "Microphone paused — enter target frequency manually"
+                                else -> "Microphone unavailable — enter target frequency manually"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = QuietMaskColors.TextSecondary
@@ -151,7 +157,7 @@ fun HumLabTab(
                 Spacer(modifier = Modifier.width(12.dp))
                 FilledTonalButton(
                     onClick = onLockDetectedDrone,
-                    enabled = drone != null,
+                    enabled = validDrone != null,
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = QuietMaskColors.TealContainer,
                         contentColor = QuietMaskColors.TealPrimary,
@@ -244,7 +250,7 @@ fun HumLabTab(
                 // Phase Offset slider + ±5°
                 Column(modifier = Modifier.fillMaxWidth()) {
                     val safePhase = if (hum.phaseDegrees.isFinite()) {
-                        hum.phaseDegrees.coerceIn(0f, 360f)
+                        hum.phaseDegrees.coerceIn(0f, MaskingViewModel.MAX_PHASE_SLIDER_DEGREES)
                     } else {
                         180f
                     }
@@ -254,7 +260,7 @@ fun HumLabTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Phase Offset (0°–360°)",
+                            text = "Phase Offset (0°–359°)",
                             style = MaterialTheme.typography.bodyMedium,
                             color = QuietMaskColors.TextPrimary
                         )
@@ -270,7 +276,7 @@ fun HumLabTab(
                             onUpdateHumParams(false) { it.copy(phaseDegrees = value.roundToInt().toFloat()) }
                         },
                         onValueChangeFinished = onCommitHumParams,
-                        valueRange = 0f..360f,
+                        valueRange = 0f..MaskingViewModel.MAX_PHASE_SLIDER_DEGREES,
                         colors = SliderDefaults.colors(
                             thumbColor = QuietMaskColors.TealPrimary,
                             activeTrackColor = QuietMaskColors.TealPrimary,
@@ -341,17 +347,19 @@ fun HumLabTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            onUpdateHumParams(true) { it.copy(includeSecondHarmonic = !it.includeSecondHarmonic) }
-                        }
+                        .toggleable(
+                            value = hum.includeSecondHarmonic,
+                            role = Role.Checkbox,
+                            onValueChange = { checked ->
+                                onUpdateHumParams(true) { it.copy(includeSecondHarmonic = checked) }
+                            }
+                        )
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox(
                         checked = hum.includeSecondHarmonic,
-                        onCheckedChange = { checked ->
-                            onUpdateHumParams(true) { it.copy(includeSecondHarmonic = checked) }
-                        },
+                        onCheckedChange = null,
                         colors = CheckboxDefaults.colors(
                             checkedColor = QuietMaskColors.TealPrimary,
                             checkmarkColor = QuietMaskColors.OnTeal,
