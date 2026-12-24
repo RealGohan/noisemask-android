@@ -40,9 +40,6 @@ class AudioEngine(private val context: Context) {
     private var activeSampleRate: Int = negotiateInitialSampleRate()
 
     @Volatile
-    private var fftAnalyzer: FftAnalyzer = FftAnalyzer(sampleRate = activeSampleRate, fftSize = FFT_SIZE)
-
-    @Volatile
     private var adaptiveMaskerSynth: AdaptiveMaskerSynth = AdaptiveMaskerSynth(sampleRate = activeSampleRate)
 
     @Volatile
@@ -84,193 +81,42 @@ class AudioEngine(private val context: Context) {
     }
 
     fun setUiVisible(visible: Boolean) {
-        val captureToStop: CaptureSession?
-        val captureToStart: CaptureSession?
-        val playbackToStop: PlaybackSession?
+        val transitions: PendingTransitions
         synchronized(stateLock) {
             if (released) return
             val wasVisible = uiVisible
             uiVisible = visible
             outputRoute = queryOutputRoute()
 
-            if (visible) {
+            transitions = if (visible) {
                 if (!wasVisible && mode == EngineMode.STOPPED) {
                     mode = EngineMode.PREVIEW_ONLY
                     startBlockedReason = null
                     roomBandsDb = FLOOR_BANDS
                     detectedDrone = null
-                    captureToStart = if (!micStaticFallbackActive && captureSession == null) {
-                        CaptureSession(activeSampleRate, this).also { captureSession = it }
-                    } else {
-                        null
-                    }
-                    captureToStop = null
-                    playbackToStop = null
+                    PendingTransitions(captureToStart = createCaptureIfAllowedLocked())
                 } else {
-                    captureToStart = null
-                    captureToStop = null
-                    playbackToStop = null
+                    PendingTransitions()
                 }
             } else {
                 when (mode) {
-                    EngineMode.PREVIEW_ONLY -> {
-                        mode = EngineMode.STOPPED
-                        inputRoute = InputRoute.NONE
-                        micStaticFallbackActive = false
-                        scoFallbackLatched = false
-                        roomBandsDb = FLOOR_BANDS
-                        maskerOutputBands = ZERO_OUTPUT_BANDS
-                        detectedDrone = null
-                        captureToStop = captureSession
-                        captureSession = null
-                        playbackToStop = playbackSession
-                        playbackSession = null
-                        captureToStart = null
-                    }
-                    EngineMode.STOPPED -> {
-                        captureToStop = captureSession
-                        captureSession = null
-                        playbackToStop = playbackSession
-                        playbackSession = null
-                        captureToStart = null
-                    }
-                    EngineMode.MASKING, EngineMode.HUM_CANCELLER -> {
-                        captureToStop = null
-                        playbackToStop = null
-                        captureToStart = null
-                    }
+                    EngineMode.PREVIEW_ONLY, EngineMode.STOPPED ->
+                        resetToStoppedLocked(clearBlockedReason = false)
+                    EngineMode.MASKING, EngineMode.HUM_CANCELLER ->
+                        PendingTransitions()
                 }
             }
             _state.value = buildSnapshotLocked()
         }
-        playbackToStop?.stop(joinIfExternal = false)
-        captureToStop?.stop(joinIfExternal = false)
-        captureToStart?.start()
+        transitions.execute(joinStops = false)
     }
 
     fun startMasking() {
-        val playbackToStart: PlaybackSession?
-        val playbackToStop: PlaybackSession?
-        val captureToStart: CaptureSession?
-        val captureToStop: CaptureSession?
-        synchronized(stateLock) {
-            if (released) return
-            val currentOutput = queryOutputRoute()
-            outputRoute = currentOutput
-            if (!AudioRoutingPolicy.canStartOutput(currentOutput)) {
-                startBlockedReason = AudioRoutingPolicy.NO_HEADPHONES_MESSAGE
-                if (mode == EngineMode.MASKING || mode == EngineMode.HUM_CANCELLER) {
-                    mode = EngineMode.STOPPED
-                    inputRoute = InputRoute.NONE
-                    micStaticFallbackActive = false
-                    scoFallbackLatched = false
-                    roomBandsDb = FLOOR_BANDS
-                    maskerOutputBands = ZERO_OUTPUT_BANDS
-                    detectedDrone = null
-                    playbackToStop = playbackSession
-                    playbackSession = null
-                    captureToStop = captureSession
-                    captureSession = null
-                } else {
-                    playbackToStop = null
-                    captureToStop = null
-                }
-                playbackToStart = null
-                captureToStart = null
-                _state.value = buildSnapshotLocked()
-            } else {
-                val switchingMode = mode != EngineMode.MASKING
-                startBlockedReason = null
-                mode = EngineMode.MASKING
-                if (switchingMode) {
-                    pendingMaskerReset.set(true)
-                    maskerOutputBands = ZERO_OUTPUT_BANDS
-                }
-                adaptiveMaskerSynth.updateParams(latestMaskerParams)
-                if (micStaticFallbackActive) {
-                    adaptiveMaskerSynth.updateAmbientBands(FLOOR_BANDS)
-                    roomBandsDb = FLOOR_BANDS
-                    detectedDrone = null
-                }
-                playbackToStop = null
-                captureToStop = null
-                playbackToStart = if (playbackSession == null) {
-                    PlaybackSession(activeSampleRate, this).also { playbackSession = it }
-                } else {
-                    null
-                }
-                captureToStart = if (!micStaticFallbackActive && captureSession == null) {
-                    CaptureSession(activeSampleRate, this).also { captureSession = it }
-                } else {
-                    null
-                }
-                _state.value = buildSnapshotLocked()
-            }
-        }
-        playbackToStop?.stop(joinIfExternal = false)
-        captureToStop?.stop(joinIfExternal = false)
-        playbackToStart?.start()
-        captureToStart?.start()
+        startOutputMode(EngineMode.MASKING)
     }
 
     fun startHumCanceller() {
-        val playbackToStart: PlaybackSession?
-        val playbackToStop: PlaybackSession?
-        val captureToStart: CaptureSession?
-        val captureToStop: CaptureSession?
-        synchronized(stateLock) {
-            if (released) return
-            val currentOutput = queryOutputRoute()
-            outputRoute = currentOutput
-            if (!AudioRoutingPolicy.canStartOutput(currentOutput)) {
-                startBlockedReason = AudioRoutingPolicy.NO_HEADPHONES_MESSAGE
-                if (mode == EngineMode.MASKING || mode == EngineMode.HUM_CANCELLER) {
-                    mode = EngineMode.STOPPED
-                    inputRoute = InputRoute.NONE
-                    micStaticFallbackActive = false
-                    scoFallbackLatched = false
-                    roomBandsDb = FLOOR_BANDS
-                    maskerOutputBands = ZERO_OUTPUT_BANDS
-                    detectedDrone = null
-                    playbackToStop = playbackSession
-                    playbackSession = null
-                    captureToStop = captureSession
-                    captureSession = null
-                } else {
-                    playbackToStop = null
-                    captureToStop = null
-                }
-                playbackToStart = null
-                captureToStart = null
-                _state.value = buildSnapshotLocked()
-            } else {
-                val switchingMode = mode != EngineMode.HUM_CANCELLER
-                startBlockedReason = null
-                mode = EngineMode.HUM_CANCELLER
-                if (switchingMode) {
-                    periodicHumSynth.reset()
-                    maskerOutputBands = ZERO_OUTPUT_BANDS
-                }
-                periodicHumSynth.updateParams(latestHumParams)
-                playbackToStop = null
-                captureToStop = null
-                playbackToStart = if (playbackSession == null) {
-                    PlaybackSession(activeSampleRate, this).also { playbackSession = it }
-                } else {
-                    null
-                }
-                captureToStart = if (!micStaticFallbackActive && captureSession == null) {
-                    CaptureSession(activeSampleRate, this).also { captureSession = it }
-                } else {
-                    null
-                }
-                _state.value = buildSnapshotLocked()
-            }
-        }
-        playbackToStop?.stop(joinIfExternal = false)
-        captureToStop?.stop(joinIfExternal = false)
-        playbackToStart?.start()
-        captureToStart?.start()
+        startOutputMode(EngineMode.HUM_CANCELLER)
     }
 
     fun stopAll() {
@@ -296,82 +142,120 @@ class AudioEngine(private val context: Context) {
     }
 
     fun release() {
-        val playbackToStop: PlaybackSession?
-        val captureToStop: CaptureSession?
+        val transitions: PendingTransitions
         synchronized(stateLock) {
             if (released) return
             released = true
             uiVisible = false
-            mode = EngineMode.STOPPED
-            inputRoute = InputRoute.NONE
-            micStaticFallbackActive = false
-            scoFallbackLatched = false
-            startBlockedReason = null
-            roomBandsDb = FLOOR_BANDS
-            maskerOutputBands = ZERO_OUTPUT_BANDS
-            detectedDrone = null
-            playbackToStop = playbackSession
-            playbackSession = null
-            captureToStop = captureSession
-            captureSession = null
+            transitions = resetToStoppedLocked(clearBlockedReason = true)
             _state.value = buildSnapshotLocked()
         }
         runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
-        playbackToStop?.stop(joinIfExternal = true)
-        captureToStop?.stop(joinIfExternal = true)
+        transitions.execute(joinStops = true)
+    }
+
+    private fun startOutputMode(targetMode: EngineMode) {
+        val transitions: PendingTransitions
+        synchronized(stateLock) {
+            if (released) return
+            val currentOutput = queryOutputRoute()
+            outputRoute = currentOutput
+            if (!AudioRoutingPolicy.canStartOutput(currentOutput)) {
+                startBlockedReason = AudioRoutingPolicy.NO_HEADPHONES_MESSAGE
+                transitions = if (isActiveOutputMode(mode)) {
+                    resetToStoppedLocked(clearBlockedReason = false)
+                } else {
+                    PendingTransitions()
+                }
+            } else {
+                val switchingMode = mode != targetMode
+                startBlockedReason = null
+                mode = targetMode
+                if (switchingMode) {
+                    maskerOutputBands = ZERO_OUTPUT_BANDS
+                }
+                when (targetMode) {
+                    EngineMode.MASKING -> {
+                        if (switchingMode) {
+                            pendingMaskerReset.set(true)
+                        }
+                        adaptiveMaskerSynth.updateParams(latestMaskerParams)
+                        if (micStaticFallbackActive) {
+                            adaptiveMaskerSynth.updateAmbientBands(FLOOR_BANDS)
+                            roomBandsDb = FLOOR_BANDS
+                            detectedDrone = null
+                        }
+                    }
+                    EngineMode.HUM_CANCELLER -> {
+                        if (switchingMode) {
+                            periodicHumSynth.reset()
+                        }
+                        periodicHumSynth.updateParams(latestHumParams)
+                    }
+                    EngineMode.STOPPED, EngineMode.PREVIEW_ONLY -> Unit
+                }
+                val newPlayback = if (playbackSession == null) {
+                    PlaybackSession(activeSampleRate, this).also { playbackSession = it }
+                } else {
+                    null
+                }
+                transitions = PendingTransitions(
+                    playbackToStart = newPlayback,
+                    captureToStart = createCaptureIfAllowedLocked()
+                )
+            }
+            _state.value = buildSnapshotLocked()
+        }
+        transitions.execute(joinStops = false)
     }
 
     private fun stopActiveSessions(clearBlockedReason: Boolean) {
-        val playbackToStop: PlaybackSession?
-        val captureToStop: CaptureSession?
+        val transitions: PendingTransitions
         synchronized(stateLock) {
             if (released) return
             outputRoute = queryOutputRoute()
-            mode = EngineMode.STOPPED
-            inputRoute = InputRoute.NONE
-            micStaticFallbackActive = false
-            scoFallbackLatched = false
-            if (clearBlockedReason) {
-                startBlockedReason = null
-            }
-            roomBandsDb = FLOOR_BANDS
-            maskerOutputBands = ZERO_OUTPUT_BANDS
-            detectedDrone = null
-            playbackToStop = playbackSession
-            playbackSession = null
-            captureToStop = captureSession
-            captureSession = null
+            transitions = resetToStoppedLocked(clearBlockedReason)
             _state.value = buildSnapshotLocked()
         }
-        playbackToStop?.stop(joinIfExternal = true)
-        captureToStop?.stop(joinIfExternal = true)
+        transitions.execute(joinStops = true)
+    }
+
+    private fun resetToStoppedLocked(clearBlockedReason: Boolean): PendingTransitions {
+        mode = EngineMode.STOPPED
+        inputRoute = InputRoute.NONE
+        micStaticFallbackActive = false
+        scoFallbackLatched = false
+        if (clearBlockedReason) {
+            startBlockedReason = null
+        }
+        roomBandsDb = FLOOR_BANDS
+        maskerOutputBands = ZERO_OUTPUT_BANDS
+        detectedDrone = null
+        val playbackToStop = playbackSession
+        playbackSession = null
+        val captureToStop = captureSession
+        captureSession = null
+        return PendingTransitions(
+            playbackToStop = playbackToStop,
+            captureToStop = captureToStop
+        )
+    }
+
+    private fun createCaptureIfAllowedLocked(): CaptureSession? {
+        if (micStaticFallbackActive || captureSession != null) return null
+        return CaptureSession(activeSampleRate, this).also { captureSession = it }
     }
 
     private fun handleDeviceChange() {
-        val playbackToStop: PlaybackSession?
-        val captureToStop: CaptureSession?
-        val captureToStart: CaptureSession?
+        val transitions: PendingTransitions
         val activeCaptureToInspect: CaptureSession?
         synchronized(stateLock) {
             if (released) return
             val newOutput = queryOutputRoute()
             outputRoute = newOutput
 
-            if (newOutput == OutputRoute.NONE &&
-                (mode == EngineMode.MASKING || mode == EngineMode.HUM_CANCELLER)
-            ) {
-                mode = EngineMode.STOPPED
-                inputRoute = InputRoute.NONE
-                micStaticFallbackActive = false
-                scoFallbackLatched = false
-                roomBandsDb = FLOOR_BANDS
-                maskerOutputBands = ZERO_OUTPUT_BANDS
-                detectedDrone = null
-                playbackToStop = playbackSession
-                playbackSession = null
-                captureToStop = captureSession
-                captureSession = null
-                captureToStart = null
+            if (newOutput == OutputRoute.NONE && isActiveOutputMode(mode)) {
+                transitions = resetToStoppedLocked(clearBlockedReason = false)
                 activeCaptureToInspect = null
             } else {
                 if (newOutput != OutputRoute.NONE && startBlockedReason != null) {
@@ -384,25 +268,18 @@ class AudioEngine(private val context: Context) {
                     micStaticFallbackActive = false
                     inputRoute = InputRoute.NONE
                 }
-                playbackToStop = null
-                captureToStop = null
-                captureToStart = if (
-                    canClearSco &&
-                    mode != EngineMode.STOPPED &&
-                    captureSession == null
-                ) {
-                    CaptureSession(activeSampleRate, this).also { captureSession = it }
+                val captureToStart = if (canClearSco && mode != EngineMode.STOPPED) {
+                    createCaptureIfAllowedLocked()
                 } else {
                     null
                 }
+                transitions = PendingTransitions(captureToStart = captureToStart)
                 activeCaptureToInspect = captureSession
             }
             _state.value = buildSnapshotLocked()
         }
 
-        playbackToStop?.stop(joinIfExternal = false)
-        captureToStop?.stop(joinIfExternal = false)
-        captureToStart?.start()
+        transitions.execute(joinStops = false)
         activeCaptureToInspect?.let { session ->
             onCaptureRoutingChanged(session, session.currentRoutedDevice())
         }
@@ -467,46 +344,38 @@ class AudioEngine(private val context: Context) {
 
     private fun onCaptureSessionExited(session: CaptureSession) {
         synchronized(stateLock) {
-            if (captureSession === session) {
-                captureSession = null
-                if (!released && !micStaticFallbackActive) {
-                    inputRoute = InputRoute.NONE
-                }
-                _state.value = buildSnapshotLocked()
+            if (captureSession !== session) return
+            captureSession = null
+            if (!released && !micStaticFallbackActive) {
+                inputRoute = InputRoute.NONE
             }
+            _state.value = buildSnapshotLocked()
         }
     }
 
     private fun onPlaybackUnavailable(session: PlaybackSession) {
-        val captureToStop: CaptureSession?
+        val transitions: PendingTransitions
         synchronized(stateLock) {
             if (released || playbackSession !== session) return
-            playbackSession = null
-            mode = EngineMode.STOPPED
-            inputRoute = InputRoute.NONE
-            micStaticFallbackActive = false
-            scoFallbackLatched = false
-            roomBandsDb = FLOOR_BANDS
-            maskerOutputBands = ZERO_OUTPUT_BANDS
-            detectedDrone = null
-            captureToStop = captureSession
-            captureSession = null
+            transitions = resetToStoppedLocked(clearBlockedReason = false)
             _state.value = buildSnapshotLocked()
         }
-        captureToStop?.stop(joinIfExternal = false)
+        transitions.execute(joinStops = false)
     }
 
     private fun onPlaybackSessionExited(session: PlaybackSession) {
+        val transitions: PendingTransitions
         synchronized(stateLock) {
-            if (playbackSession === session) {
+            if (playbackSession !== session) return
+            transitions = if (isActiveOutputMode(mode)) {
+                resetToStoppedLocked(clearBlockedReason = false)
+            } else {
                 playbackSession = null
-                if (mode == EngineMode.MASKING || mode == EngineMode.HUM_CANCELLER) {
-                    mode = EngineMode.STOPPED
-                    maskerOutputBands = ZERO_OUTPUT_BANDS
-                }
-                _state.value = buildSnapshotLocked()
+                PendingTransitions()
             }
+            _state.value = buildSnapshotLocked()
         }
+        transitions.execute(joinStops = false)
     }
 
     private fun onMaskerMeterUpdate(session: PlaybackSession, meters: FloatArray) {
@@ -527,38 +396,38 @@ class AudioEngine(private val context: Context) {
 
     private fun consumeMaskerReset(): Boolean = pendingMaskerReset.getAndSet(false)
 
-    private fun getAnalyzerForSession(sampleRate: Int): FftAnalyzer = synchronized(stateLock) {
-        if (fftAnalyzer.sampleRate != sampleRate) {
-            fftAnalyzer = FftAnalyzer(sampleRate = sampleRate, fftSize = FFT_SIZE)
-        }
-        fftAnalyzer
-    }
-
     private fun canChangeSampleRateFromCapture(): Boolean = synchronized(stateLock) {
         playbackSession == null
     }
 
-    private fun onSampleRateNegotiated(newSampleRate: Int, fromCapture: Boolean) {
-        val captureToRestart: CaptureSession?
-        val oldCapture: CaptureSession?
+    private fun onSampleRateNegotiated(
+        session: Any,
+        newSampleRate: Int,
+        fromCapture: Boolean
+    ) {
+        val transitions: PendingTransitions
         synchronized(stateLock) {
             if (released || newSampleRate == activeSampleRate) return
+            if (fromCapture) {
+                // Re-check under stateLock so a capture fallback can never mismatch an active playback rate.
+                if (captureSession !== session || playbackSession != null) return
+            } else {
+                if (playbackSession !== session) return
+            }
             activeSampleRate = newSampleRate
             rebuildDspLocked(newSampleRate)
-            if (!fromCapture && captureSession != null && captureSession?.sampleRate != newSampleRate) {
-                oldCapture = captureSession
-                captureToRestart = CaptureSession(newSampleRate, this).also { captureSession = it }
+            transitions = if (!fromCapture && captureSession != null && captureSession?.actualSampleRate != newSampleRate) {
+                val oldCapture = captureSession
+                val newCapture = CaptureSession(newSampleRate, this).also { captureSession = it }
+                PendingTransitions(captureToStop = oldCapture, captureToStart = newCapture)
             } else {
-                oldCapture = null
-                captureToRestart = null
+                PendingTransitions()
             }
         }
-        oldCapture?.stop(joinIfExternal = false)
-        captureToRestart?.start()
+        transitions.execute(joinStops = false)
     }
 
     private fun rebuildDspLocked(sampleRate: Int) {
-        fftAnalyzer = FftAnalyzer(sampleRate = sampleRate, fftSize = FFT_SIZE)
         adaptiveMaskerSynth = AdaptiveMaskerSynth(sampleRate = sampleRate).apply {
             updateParams(latestMaskerParams)
             if (micStaticFallbackActive) {
@@ -584,6 +453,10 @@ class AudioEngine(private val context: Context) {
         )
     }
 
+    private fun isActiveOutputMode(target: EngineMode): Boolean {
+        return target == EngineMode.MASKING || target == EngineMode.HUM_CANCELLER
+    }
+
     private fun hasRecordAudioPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
             appContext,
@@ -603,9 +476,7 @@ class AudioEngine(private val context: Context) {
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            if (outMin > 0 && inMin > 0) {
-                return rate
-            }
+            if (outMin > 0 && inMin > 0) return rate
         }
         for (rate in CANDIDATE_SAMPLE_RATES) {
             val outMin = AudioTrack.getMinBufferSize(
@@ -613,9 +484,7 @@ class AudioEngine(private val context: Context) {
                 AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            if (outMin > 0) {
-                return rate
-            }
+            if (outMin > 0) return rate
         }
         return FALLBACK_SAMPLE_RATE
     }
@@ -623,8 +492,7 @@ class AudioEngine(private val context: Context) {
     private fun queryOutputRoute(): OutputRoute {
         var hasUsb = false
         var hasBluetooth = false
-        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        for (device in outputs) {
+        for (device in audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
             when (mapOutputDeviceType(device.type)) {
                 OutputRoute.WIRED -> return OutputRoute.WIRED
                 OutputRoute.USB -> hasUsb = true
@@ -671,8 +539,7 @@ class AudioEngine(private val context: Context) {
     }
 
     private fun createInitializedAudioTrack(preferredRate: Int): InitializedAudioTrack? {
-        val rates = buildCandidateRateOrder(preferredRate)
-        for (rate in rates) {
+        for (rate in buildCandidateRateOrder(preferredRate)) {
             val minBufBytes = AudioTrack.getMinBufferSize(
                 rate,
                 AudioFormat.CHANNEL_OUT_STEREO,
@@ -779,10 +646,28 @@ class AudioEngine(private val context: Context) {
     private data class InitializedAudioTrack(val track: AudioTrack, val sampleRate: Int)
     private data class InitializedAudioRecord(val record: AudioRecord, val sampleRate: Int)
 
+    private data class PendingTransitions(
+        val playbackToStop: PlaybackSession? = null,
+        val captureToStop: CaptureSession? = null,
+        val playbackToStart: PlaybackSession? = null,
+        val captureToStart: CaptureSession? = null
+    ) {
+        fun execute(joinStops: Boolean) {
+            playbackToStop?.stop(joinIfExternal = joinStops)
+            captureToStop?.stop(joinIfExternal = joinStops)
+            playbackToStart?.start()
+            captureToStart?.start()
+        }
+    }
+
     private class CaptureSession(
-        val sampleRate: Int,
+        sampleRate: Int,
         private val owner: AudioEngine
     ) {
+        @Volatile
+        var actualSampleRate: Int = sampleRate
+            private set
+        private val initialSampleRate: Int = sampleRate
         private val stopRequested = AtomicBoolean(false)
         private val ioLock = Any()
         private var audioRecord: AudioRecord? = null
@@ -829,7 +714,7 @@ class AudioEngine(private val context: Context) {
                     return
                 }
                 val negotiated = owner.createInitializedAudioRecord(
-                    preferredRate = sampleRate,
+                    preferredRate = initialSampleRate,
                     allowFallbackRate = owner.canChangeSampleRateFromCapture()
                 ) ?: run {
                     owner.onCaptureUnavailable(this)
@@ -837,9 +722,8 @@ class AudioEngine(private val context: Context) {
                 }
                 localRecord = negotiated.record
                 val actualRate = negotiated.sampleRate
-                if (actualRate != sampleRate) {
-                    owner.onSampleRateNegotiated(actualRate, fromCapture = true)
-                }
+                actualSampleRate = actualRate
+                owner.onSampleRateNegotiated(this, actualRate, fromCapture = true)
 
                 val listener = AudioRouting.OnRoutingChangedListener { routing ->
                     if (!stopRequested.get()) {
@@ -872,19 +756,17 @@ class AudioEngine(private val context: Context) {
                 }
 
                 val initialRouted = runCatching { localRecord.routedDevice }.getOrNull()
-                if (owner.onCaptureRoutingChanged(this, initialRouted)) {
-                    return
-                }
+                if (owner.onCaptureRoutingChanged(this, initialRouted)) return
 
-                val analyzer = owner.getAnalyzerForSession(actualRate)
-                analyzer.reset()
-
+                // Session-owned FftAnalyzer avoids any race or stale-rate overwrite across sessions.
+                val analyzer = FftAnalyzer(sampleRate = actualRate, fftSize = FFT_SIZE)
                 val readBuffer = ShortArray(HOP_SIZE)
                 val hopFloat = FloatArray(HOP_SIZE)
                 val slidingWindow = FloatArray(FFT_SIZE)
                 var hopFilled = 0
                 var hasFirstHop = false
                 var resolvedInitialRoute = initialRouted != null
+                var consecutiveZeroReads = 0
 
                 while (!stopRequested.get()) {
                     val remaining = HOP_SIZE - hopFilled
@@ -900,15 +782,25 @@ class AudioEngine(private val context: Context) {
                         owner.onCaptureUnavailable(this)
                         break
                     }
-                    if (readCount == 0) continue
+                    if (readCount == 0) {
+                        if (localRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING ||
+                            ++consecutiveZeroReads >= MAX_CONSECUTIVE_ZERO_IO ||
+                            !sleepBackoff(stopRequested)
+                        ) {
+                            if (!stopRequested.get()) {
+                                owner.onCaptureUnavailable(this)
+                            }
+                            break
+                        }
+                        continue
+                    }
+                    consecutiveZeroReads = 0
 
                     if (!resolvedInitialRoute) {
                         val routed = runCatching { localRecord.routedDevice }.getOrNull()
                         if (routed != null) {
                             resolvedInitialRoute = true
-                            if (owner.onCaptureRoutingChanged(this, routed)) {
-                                break
-                            }
+                            if (owner.onCaptureRoutingChanged(this, routed)) break
                         }
                     }
 
@@ -920,7 +812,8 @@ class AudioEngine(private val context: Context) {
                     if (hopFilled == HOP_SIZE) {
                         hopFilled = 0
                         if (!hasFirstHop) {
-                            System.arraycopy(hopFloat, 0, slidingWindow, 0, HOP_SIZE)
+                            // Store hop 1 in the upper half so hop 2 shifts it to [0, HOP_SIZE).
+                            System.arraycopy(hopFloat, 0, slidingWindow, HOP_SIZE, HOP_SIZE)
                             hasFirstHop = true
                         } else {
                             System.arraycopy(slidingWindow, HOP_SIZE, slidingWindow, 0, HOP_SIZE)
@@ -1007,9 +900,7 @@ class AudioEngine(private val context: Context) {
                     return
                 }
                 localTrack = negotiated.track
-                if (negotiated.sampleRate != preferredRate) {
-                    owner.onSampleRateNegotiated(negotiated.sampleRate, fromCapture = false)
-                }
+                owner.onSampleRateNegotiated(this, negotiated.sampleRate, fromCapture = false)
 
                 synchronized(ioLock) {
                     if (stopRequested.get()) return
@@ -1027,8 +918,7 @@ class AudioEngine(private val context: Context) {
                 var blocksSinceMeter = METER_THROTTLE_BLOCKS
 
                 while (!stopRequested.get()) {
-                    val activeMode = owner.currentMode()
-                    when (activeMode) {
+                    when (owner.currentMode()) {
                         EngineMode.MASKING -> {
                             val masker = owner.currentMaskerSynth()
                             if (owner.consumeMaskerReset()) {
@@ -1072,6 +962,7 @@ class AudioEngine(private val context: Context) {
 
         private fun writeAll(track: AudioTrack, buffer: ShortArray): Boolean {
             var offset = 0
+            var consecutiveZeroWrites = 0
             while (offset < buffer.size && !stopRequested.get()) {
                 val written = track.write(buffer, offset, buffer.size - offset)
                 if (written < 0) {
@@ -1079,8 +970,18 @@ class AudioEngine(private val context: Context) {
                     return false
                 }
                 if (written == 0) {
+                    if (track.playState != AudioTrack.PLAYSTATE_PLAYING ||
+                        ++consecutiveZeroWrites >= MAX_CONSECUTIVE_ZERO_IO ||
+                        !sleepBackoff(stopRequested)
+                    ) {
+                        if (!stopRequested.get()) {
+                            owner.onPlaybackUnavailable(this)
+                        }
+                        return false
+                    }
                     continue
                 }
+                consecutiveZeroWrites = 0
                 offset += written
             }
             return !stopRequested.get()
@@ -1102,8 +1003,21 @@ class AudioEngine(private val context: Context) {
 
         const val METER_THROTTLE_BLOCKS = 4
         const val WORKER_JOIN_TIMEOUT_MS = 250L
+        const val MAX_CONSECUTIVE_ZERO_IO = 50
+        const val ZERO_IO_BACKOFF_MS = 2L
 
         val FLOOR_BANDS = BandLevelsDb(-120f, -120f, -120f)
         val ZERO_OUTPUT_BANDS = floatArrayOf(0f, 0f, 0f)
+
+        fun sleepBackoff(stopRequested: AtomicBoolean): Boolean {
+            if (stopRequested.get()) return false
+            return try {
+                Thread.sleep(ZERO_IO_BACKOFF_MS)
+                !stopRequested.get()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+        }
     }
 }
