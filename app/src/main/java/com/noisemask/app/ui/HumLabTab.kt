@@ -53,7 +53,8 @@ fun HumLabTab(
     onLockDetectedDrone: () -> Unit,
     onNudgeFrequency: (Float) -> Unit,
     onNudgePhase: (Float) -> Unit,
-    onUpdateHumParams: ((HumParams) -> HumParams) -> Unit,
+    onUpdateHumParams: (Boolean, (HumParams) -> HumParams) -> Unit,
+    onCommitHumParams: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val audio = uiState.audio
@@ -213,8 +214,9 @@ fun HumLabTab(
                         value = safeFreq,
                         onValueChange = { value ->
                             val rounded = (value * 10f).roundToInt() / 10f
-                            onUpdateHumParams { it.copy(targetFreqHz = rounded) }
+                            onUpdateHumParams(false) { it.copy(targetFreqHz = rounded) }
                         },
+                        onValueChangeFinished = onCommitHumParams,
                         valueRange = MaskingViewModel.MIN_HUM_FREQ_HZ..MaskingViewModel.MAX_HUM_FREQ_HZ,
                         colors = SliderDefaults.colors(
                             thumbColor = QuietMaskColors.TealPrimary,
@@ -265,8 +267,9 @@ fun HumLabTab(
                     Slider(
                         value = safePhase,
                         onValueChange = { value ->
-                            onUpdateHumParams { it.copy(phaseDegrees = value.roundToInt().toFloat()) }
+                            onUpdateHumParams(false) { it.copy(phaseDegrees = value.roundToInt().toFloat()) }
                         },
+                        onValueChangeFinished = onCommitHumParams,
                         valueRange = 0f..360f,
                         colors = SliderDefaults.colors(
                             thumbColor = QuietMaskColors.TealPrimary,
@@ -317,8 +320,9 @@ fun HumLabTab(
                     Slider(
                         value = safeGain,
                         onValueChange = { value ->
-                            onUpdateHumParams { it.copy(cancelGain = value) }
+                            onUpdateHumParams(false) { it.copy(cancelGain = value) }
                         },
+                        onValueChangeFinished = onCommitHumParams,
                         valueRange = 0f..1f,
                         colors = SliderDefaults.colors(
                             thumbColor = QuietMaskColors.TealPrimary,
@@ -338,7 +342,7 @@ fun HumLabTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            onUpdateHumParams { it.copy(includeSecondHarmonic = !it.includeSecondHarmonic) }
+                            onUpdateHumParams(true) { it.copy(includeSecondHarmonic = !it.includeSecondHarmonic) }
                         }
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -346,7 +350,7 @@ fun HumLabTab(
                     Checkbox(
                         checked = hum.includeSecondHarmonic,
                         onCheckedChange = { checked ->
-                            onUpdateHumParams { it.copy(includeSecondHarmonic = checked) }
+                            onUpdateHumParams(true) { it.copy(includeSecondHarmonic = checked) }
                         },
                         colors = CheckboxDefaults.colors(
                             checkedColor = QuietMaskColors.TealPrimary,

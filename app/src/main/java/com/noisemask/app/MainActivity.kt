@@ -133,8 +133,14 @@ class MainActivity : ComponentActivity() {
                     onLockDetectedDrone = maskingViewModel::lockDetectedDrone,
                     onNudgeFrequency = maskingViewModel::nudgeFrequency,
                     onNudgePhase = maskingViewModel::nudgePhase,
-                    onUpdateMaskerParams = maskingViewModel::updateMaskerParams,
-                    onUpdateHumParams = maskingViewModel::updateHumParams
+                    onUpdateMaskerParams = { persist, transform ->
+                        maskingViewModel.updateMaskerParams(persist = persist, transform = transform)
+                    },
+                    onCommitMaskerParams = maskingViewModel::commitMaskerParams,
+                    onUpdateHumParams = { persist, transform ->
+                        maskingViewModel.updateHumParams(persist = persist, transform = transform)
+                    },
+                    onCommitHumParams = maskingViewModel::commitHumParams
                 )
             }
         }

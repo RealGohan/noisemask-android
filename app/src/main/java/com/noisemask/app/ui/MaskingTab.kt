@@ -50,7 +50,8 @@ import kotlin.math.roundToInt
 fun MaskingTab(
     uiState: QuietMaskUiState,
     onToggleMasking: () -> Unit,
-    onUpdateMaskerParams: ((MaskerParams) -> MaskerParams) -> Unit,
+    onUpdateMaskerParams: (Boolean, (MaskerParams) -> MaskerParams) -> Unit,
+    onCommitMaskerParams: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val audio = uiState.audio
@@ -241,19 +242,19 @@ fun MaskingTab(
                     TextureChip(
                         label = "Brown",
                         selected = masker.texture == MaskTexture.BROWN,
-                        onClick = { onUpdateMaskerParams { it.copy(texture = MaskTexture.BROWN) } },
+                        onClick = { onUpdateMaskerParams(true) { it.copy(texture = MaskTexture.BROWN) } },
                         modifier = Modifier.weight(1f)
                     )
                     TextureChip(
                         label = "Pink",
                         selected = masker.texture == MaskTexture.PINK,
-                        onClick = { onUpdateMaskerParams { it.copy(texture = MaskTexture.PINK) } },
+                        onClick = { onUpdateMaskerParams(true) { it.copy(texture = MaskTexture.PINK) } },
                         modifier = Modifier.weight(1f)
                     )
                     TextureChip(
                         label = "Rain",
                         selected = masker.texture == MaskTexture.RAIN,
-                        onClick = { onUpdateMaskerParams { it.copy(texture = MaskTexture.RAIN) } },
+                        onClick = { onUpdateMaskerParams(true) { it.copy(texture = MaskTexture.RAIN) } },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -281,25 +282,29 @@ fun MaskingTab(
                     label = "Base Floor",
                     value = masker.baseFloor,
                     valueRange = 0f..1f,
-                    onValueChange = { value -> onUpdateMaskerParams { it.copy(baseFloor = value) } }
+                    onValueChange = { value -> onUpdateMaskerParams(false) { it.copy(baseFloor = value) } },
+                    onValueChangeFinished = onCommitMaskerParams
                 )
                 PercentSliderRow(
                     label = "Trigger Threshold",
                     value = masker.triggerThreshold,
                     valueRange = 0f..1f,
-                    onValueChange = { value -> onUpdateMaskerParams { it.copy(triggerThreshold = value) } }
+                    onValueChange = { value -> onUpdateMaskerParams(false) { it.copy(triggerThreshold = value) } },
+                    onValueChangeFinished = onCommitMaskerParams
                 )
                 PercentSliderRow(
                     label = "Adaptive Boost",
                     value = masker.adaptiveBoost,
                     valueRange = 0f..1f,
-                    onValueChange = { value -> onUpdateMaskerParams { it.copy(adaptiveBoost = value) } }
+                    onValueChange = { value -> onUpdateMaskerParams(false) { it.copy(adaptiveBoost = value) } },
+                    onValueChangeFinished = onCommitMaskerParams
                 )
                 PercentSliderRow(
                     label = "Safety Ceiling",
                     value = masker.safetyCeiling,
                     valueRange = MaskingViewModel.MIN_SAFETY_CEILING..1f,
-                    onValueChange = { value -> onUpdateMaskerParams { it.copy(safetyCeiling = value) } }
+                    onValueChange = { value -> onUpdateMaskerParams(false) { it.copy(safetyCeiling = value) } },
+                    onValueChangeFinished = onCommitMaskerParams
                 )
             }
         }
@@ -351,7 +356,8 @@ private fun PercentSliderRow(
     label: String,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit
 ) {
     val safeValue = if (value.isFinite()) {
         value.coerceIn(valueRange.start, valueRange.endInclusive)
@@ -378,6 +384,7 @@ private fun PercentSliderRow(
         Slider(
             value = safeValue,
             onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
             colors = SliderDefaults.colors(
                 thumbColor = QuietMaskColors.TealPrimary,

@@ -138,11 +138,19 @@ class MaskingForegroundService : Service() {
         registerNoisyReceiver()
 
         serviceScope.launch {
+            var lastAppliedMasker: MaskerParams? = null
+            var lastAppliedHum: HumParams? = null
             preferencesRepository.settingsFlow
                 .distinctUntilChanged()
                 .collect { settings ->
-                    audioEngine.updateMaskerParams(settings.masker)
-                    audioEngine.updateHumParams(settings.hum)
+                    if (settings.masker != lastAppliedMasker) {
+                        lastAppliedMasker = settings.masker
+                        audioEngine.updateMaskerParams(settings.masker)
+                    }
+                    if (settings.hum != lastAppliedHum) {
+                        lastAppliedHum = settings.hum
+                        audioEngine.updateHumParams(settings.hum)
+                    }
                 }
         }
 

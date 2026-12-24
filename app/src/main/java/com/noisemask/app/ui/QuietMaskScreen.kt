@@ -55,8 +55,10 @@ fun QuietMaskScreen(
     onLockDetectedDrone: () -> Unit,
     onNudgeFrequency: (Float) -> Unit,
     onNudgePhase: (Float) -> Unit,
-    onUpdateMaskerParams: ((MaskerParams) -> MaskerParams) -> Unit,
-    onUpdateHumParams: ((HumParams) -> HumParams) -> Unit,
+    onUpdateMaskerParams: (Boolean, (MaskerParams) -> MaskerParams) -> Unit,
+    onCommitMaskerParams: () -> Unit,
+    onUpdateHumParams: (Boolean, (HumParams) -> HumParams) -> Unit,
+    onCommitHumParams: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -157,7 +159,8 @@ fun QuietMaskScreen(
                     AppTab.MASKING -> MaskingTab(
                         uiState = uiState,
                         onToggleMasking = onToggleMasking,
-                        onUpdateMaskerParams = onUpdateMaskerParams
+                        onUpdateMaskerParams = onUpdateMaskerParams,
+                        onCommitMaskerParams = onCommitMaskerParams
                     )
                     AppTab.HUM_LAB -> HumLabTab(
                         uiState = uiState,
@@ -165,7 +168,8 @@ fun QuietMaskScreen(
                         onLockDetectedDrone = onLockDetectedDrone,
                         onNudgeFrequency = onNudgeFrequency,
                         onNudgePhase = onNudgePhase,
-                        onUpdateHumParams = onUpdateHumParams
+                        onUpdateHumParams = onUpdateHumParams,
+                        onCommitHumParams = onCommitHumParams
                     )
                 }
             }

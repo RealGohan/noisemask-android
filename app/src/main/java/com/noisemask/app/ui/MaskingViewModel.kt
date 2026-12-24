@@ -10,13 +10,12 @@ import com.noisemask.app.data.PreferencesRepository
 import com.noisemask.app.data.UserSettings
 import com.noisemask.app.dsp.HumParams
 import com.noisemask.app.dsp.MaskerParams
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlin.math.roundToInt
 
 enum class AppTab {
@@ -51,10 +50,14 @@ class MaskingViewModel(
     )
     val uiState: StateFlow<QuietMaskUiState> = _uiState.asStateFlow()
 
-    private val maskerWriteMutex = Mutex()
-    private val humWriteMutex = Mutex()
-    private var pendingMaskerUpdates = 0
-    private var pendingHumUpdates = 0
+    private val maskerPersistSignal = Channel<Unit>(Channel.CONFLATED)
+    private val humPersistSignal = Channel<Unit>(Channel.CONFLATED)
+    private var latestCommittedMasker: MaskerParams? = null
+    private var latestCommittedHum: HumParams? = null
+    private var maskerPreviewDirty = false
+    private var humPreviewDirty = false
+    private var maskerPersistInFlight = false
+    private var humPersistInFlight = false
 
     init {
         viewModelScope.launch {
@@ -75,12 +78,12 @@ class MaskingViewModel(
         viewModelScope.launch {
             preferencesRepository.settingsFlow.collect { persisted ->
                 _uiState.update { state ->
-                    val mergedMasker = if (pendingMaskerUpdates == 0) {
+                    val mergedMasker = if (!maskerPreviewDirty && !maskerPersistInFlight) {
                         persisted.masker
                     } else {
                         state.settings.masker
                     }
-                    val mergedHum = if (pendingHumUpdates == 0) {
+                    val mergedHum = if (!humPreviewDirty && !humPersistInFlight) {
                         persisted.hum
                     } else {
                         state.settings.hum
@@ -88,6 +91,40 @@ class MaskingViewModel(
                     state.copy(
                         settings = UserSettings(masker = mergedMasker, hum = mergedHum)
                     )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            for (ignored in maskerPersistSignal) {
+                while (true) {
+                    val snapshot = latestCommittedMasker ?: break
+                    latestCommittedMasker = null
+                    maskerPersistInFlight = true
+                    try {
+                        preferencesRepository.updateMaskerParams { snapshot }
+                    } finally {
+                        if (latestCommittedMasker == null) {
+                            maskerPersistInFlight = false
+                        }
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            for (ignored in humPersistSignal) {
+                while (true) {
+                    val snapshot = latestCommittedHum ?: break
+                    latestCommittedHum = null
+                    humPersistInFlight = true
+                    try {
+                        preferencesRepository.updateHumParams { snapshot }
+                    } finally {
+                        if (latestCommittedHum == null) {
+                            humPersistInFlight = false
+                        }
+                    }
                 }
             }
         }
@@ -150,40 +187,66 @@ class MaskingViewModel(
         }
     }
 
-    fun updateMaskerParams(transform: (MaskerParams) -> MaskerParams) {
+    fun updateMaskerParams(
+        persist: Boolean = true,
+        transform: (MaskerParams) -> MaskerParams
+    ) {
         val updated = sanitizeMaskerParams(transform(_uiState.value.settings.masker))
-        pendingMaskerUpdates++
         _uiState.update { state ->
             state.copy(settings = state.settings.copy(masker = updated))
         }
         controller.updateMaskerParams(updated)
-        viewModelScope.launch {
-            try {
-                maskerWriteMutex.withLock {
-                    preferencesRepository.updateMaskerParams { updated }
-                }
-            } finally {
-                pendingMaskerUpdates = (pendingMaskerUpdates - 1).coerceAtLeast(0)
-            }
+        if (persist) {
+            enqueueMaskerPersist(updated)
+        } else {
+            maskerPreviewDirty = true
         }
     }
 
-    fun updateHumParams(transform: (HumParams) -> HumParams) {
+    fun commitMaskerParams() {
+        val current = sanitizeMaskerParams(_uiState.value.settings.masker)
+        _uiState.update { state ->
+            state.copy(settings = state.settings.copy(masker = current))
+        }
+        enqueueMaskerPersist(current)
+    }
+
+    fun updateHumParams(
+        persist: Boolean = true,
+        transform: (HumParams) -> HumParams
+    ) {
         val updated = sanitizeHumParams(transform(_uiState.value.settings.hum))
-        pendingHumUpdates++
         _uiState.update { state ->
             state.copy(settings = state.settings.copy(hum = updated))
         }
         controller.updateHumParams(updated)
-        viewModelScope.launch {
-            try {
-                humWriteMutex.withLock {
-                    preferencesRepository.updateHumParams { updated }
-                }
-            } finally {
-                pendingHumUpdates = (pendingHumUpdates - 1).coerceAtLeast(0)
-            }
+        if (persist) {
+            enqueueHumPersist(updated)
+        } else {
+            humPreviewDirty = true
         }
+    }
+
+    fun commitHumParams() {
+        val current = sanitizeHumParams(_uiState.value.settings.hum)
+        _uiState.update { state ->
+            state.copy(settings = state.settings.copy(hum = current))
+        }
+        enqueueHumPersist(current)
+    }
+
+    private fun enqueueMaskerPersist(params: MaskerParams) {
+        maskerPreviewDirty = false
+        maskerPersistInFlight = true
+        latestCommittedMasker = params
+        maskerPersistSignal.trySend(Unit)
+    }
+
+    private fun enqueueHumPersist(params: HumParams) {
+        humPreviewDirty = false
+        humPersistInFlight = true
+        latestCommittedHum = params
+        humPersistSignal.trySend(Unit)
     }
 
     fun onMicPermissionResult(granted: Boolean) {
