@@ -219,4 +219,86 @@ class FftAnalyzerTest {
         assertNotNull(firstAfterReset.drone)
         assertFalse("Expected isSteady == false immediately after reset()", firstAfterReset.drone!!.isSteady)
     }
+
+    @Test
+    fun louderOutOfBandSubBassInterfererDoesNotMaskSteadyDrone() {
+        val sampleRate = 48000
+        val fftSize = 2048
+        val hopSize = fftSize / 2
+        val totalSamples = (1.6f * sampleRate).toInt()
+        val analyzer = FftAnalyzer(sampleRate = sampleRate, fftSize = fftSize)
+
+        var lastResult: AnalysisResult? = null
+        var sampleIndex = 0L
+        while (sampleIndex + fftSize <= totalSamples) {
+            val droneFrame = generateSineFrame(
+                freqHz = 100.3f,
+                sampleRate = sampleRate,
+                frameSize = fftSize,
+                amplitude = 0.25f,
+                startSampleIndex = sampleIndex
+            )
+            val interfererFrame = generateSineFrame(
+                freqHz = 25.0f,
+                sampleRate = sampleRate,
+                frameSize = fftSize,
+                amplitude = 0.45f,
+                startSampleIndex = sampleIndex
+            )
+            for (i in 0 until fftSize) {
+                droneFrame[i] += interfererFrame[i]
+            }
+            lastResult = analyzer.analyzeFrame(droneFrame)
+            sampleIndex += hopSize
+        }
+
+        val drone = lastResult?.drone
+        assertNotNull("Expected 100.3 Hz drone not to be masked by 25 Hz interferer", drone)
+        assertTrue(
+            "Expected frequencyHz within 0.35 Hz of 100.3f, got ${drone!!.frequencyHz}",
+            abs(drone.frequencyHz - 100.3f) < 0.35f
+        )
+        assertTrue("Expected drone.isSteady == true", drone.isSteady)
+    }
+
+    @Test
+    fun louderOutOfBandUpperInterfererDoesNotMaskSteadyDrone() {
+        val sampleRate = 48000
+        val fftSize = 2048
+        val hopSize = fftSize / 2
+        val totalSamples = (1.6f * sampleRate).toInt()
+        val analyzer = FftAnalyzer(sampleRate = sampleRate, fftSize = fftSize)
+
+        var lastResult: AnalysisResult? = null
+        var sampleIndex = 0L
+        while (sampleIndex + fftSize <= totalSamples) {
+            val droneFrame = generateSineFrame(
+                freqHz = 60.3f,
+                sampleRate = sampleRate,
+                frameSize = fftSize,
+                amplitude = 0.25f,
+                startSampleIndex = sampleIndex
+            )
+            val interfererFrame = generateSineFrame(
+                freqHz = 235.0f,
+                sampleRate = sampleRate,
+                frameSize = fftSize,
+                amplitude = 0.50f,
+                startSampleIndex = sampleIndex
+            )
+            for (i in 0 until fftSize) {
+                droneFrame[i] += interfererFrame[i]
+            }
+            lastResult = analyzer.analyzeFrame(droneFrame)
+            sampleIndex += hopSize
+        }
+
+        val drone = lastResult?.drone
+        assertNotNull("Expected 60.3 Hz drone not to be masked by 235 Hz interferer", drone)
+        assertTrue(
+            "Expected frequencyHz within 0.35 Hz of 60.3f, got ${drone!!.frequencyHz}",
+            abs(drone.frequencyHz - 60.3f) < 0.35f
+        )
+        assertTrue("Expected drone.isSteady == true", drone.isSteady)
+    }
 }

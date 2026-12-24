@@ -213,11 +213,27 @@ class FftAnalyzer(
 
         var peakBin = -1
         var peakDb = FLOOR_DB
+        var peakFreqHz = 0f
         for (k in droneMinBin..droneMaxBin) {
             val db = binDb[k]
             if (db > peakDb && db >= binDb[k - 1] && db >= binDb[k + 1]) {
-                peakDb = db
-                peakBin = k
+                val yLeft = binDb[k - 1]
+                val yRight = binDb[k + 1]
+                val denom = yLeft - 2f * db + yRight
+                val delta = if (denom < -1e-6f) {
+                    (0.5f * (yLeft - yRight) / denom).coerceIn(-0.5f, 0.5f)
+                } else {
+                    0f
+                }
+                val candidateFreqHz = ((k + delta) * binHz).toFloat()
+                if (candidateFreqHz.isFinite() &&
+                    candidateFreqHz >= DRONE_MIN_HZ &&
+                    candidateFreqHz <= DRONE_MAX_HZ
+                ) {
+                    peakDb = db
+                    peakBin = k
+                    peakFreqHz = candidateFreqHz
+                }
             }
         }
 
@@ -226,26 +242,10 @@ class FftAnalyzer(
             return null
         }
 
-        val yLeft = binDb[peakBin - 1]
-        val yCenter = binDb[peakBin]
-        val yRight = binDb[peakBin + 1]
-        val denom = yLeft - 2f * yCenter + yRight
-        val delta = if (denom < -1e-6f) {
-            (0.5f * (yLeft - yRight) / denom).coerceIn(-0.5f, 0.5f)
-        } else {
-            0f
-        }
-
-        val freqHz = ((peakBin + delta) * binHz).toFloat()
-        if (!freqHz.isFinite() || freqHz < DRONE_MIN_HZ || freqHz > DRONE_MAX_HZ) {
-            recordHistory(freqHz = 0f, isProminent = false)
-            return null
-        }
-
-        recordHistory(freqHz = freqHz, isProminent = true)
-        val isSteady = evaluateSteadiness(freqHz)
+        recordHistory(freqHz = peakFreqHz, isProminent = true)
+        val isSteady = evaluateSteadiness(peakFreqHz)
         return DroneDetection(
-            frequencyHz = freqHz,
+            frequencyHz = peakFreqHz,
             magnitudeDb = peakDb,
             isSteady = isSteady
         )
